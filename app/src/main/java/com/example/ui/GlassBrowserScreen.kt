@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
@@ -388,6 +390,19 @@ private fun GlassMoreButton(
                     viewModel.currentScreen.value = Screen.BookmarksHistory
                 },
                 leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text("Downloads") },
+                onClick = {
+                    showMenu = false
+                    runCatching {
+                        context.startActivity(
+                            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                },
+                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) }
             )
             DropdownMenuItem(
                 text = { Text("Forward") },
