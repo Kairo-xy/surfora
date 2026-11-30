@@ -3,15 +3,27 @@ package com.example.ui
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +87,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -85,6 +98,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -101,6 +115,7 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import kotlinx.coroutines.delay
 
 private val IosBlue = Color(0xFF007AFF)
 
@@ -136,6 +151,38 @@ private fun Modifier.glass(backdrop: Backdrop, look: GlassLook): Modifier = when
         },
         onDrawSurface = { drawRect(look.surface) }
     )
+}
+
+/** Springy press-down scale (iOS-style squish) driven by an interaction source. */
+@Composable
+private fun pressScale(source: MutableInteractionSource, pressedScale: Float): Float {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring<Float>(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "pressScale"
+    )
+    return scale
+}
+
+/** Fades + slides its content up, one after another (index * 70 ms). */
+@Composable
+private fun Reveal(index: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(index * 70L)
+        shown = true
+    }
+    AnimatedVisibility(
+        visible = shown,
+        modifier = modifier,
+        enter = fadeIn(tween(450)) + slideInVertically(
+            animationSpec = tween(500, easing = FastOutSlowInEasing),
+            initialOffsetY = { it / 4 }
+        )
+    ) {
+        content()
+    }
 }
 
 @Composable
@@ -247,12 +294,18 @@ fun GlassBrowserScreen(
             }
         }
 
-        // Full floating bar (sibling of the backdrop layer so it never captures itself)
+        // Full floating bar: springs up from the bottom, drifts away when you scroll down
         AnimatedVisibility(
             visible = showFullBar,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            enter = slideInVertically(
+                animationSpec = spring<IntOffset>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetY = { it }
+            ) + fadeIn(tween(220)),
+            exit = slideOutVertically(
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                targetOffsetY = { it }
+            ) + fadeOut(tween(180))
         ) {
             GlassBottomBar(
                 viewModel = viewModel,
@@ -269,12 +322,18 @@ fun GlassBrowserScreen(
             )
         }
 
-        // Collapsed state while scrolling a page: just the "..." button
+        // Collapsed state while scrolling a page: the "..." button pops in with a bounce
         AnimatedVisibility(
             visible = !showFullBar,
             modifier = Modifier.align(Alignment.BottomEnd),
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = scaleIn(
+                animationSpec = spring<Float>(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+                initialScale = 0.3f
+            ) + fadeIn(tween(150)),
+            exit = scaleOut(
+                animationSpec = tween(160),
+                targetScale = 0.3f
+            ) + fadeOut(tween(120))
         ) {
             Box(modifier = Modifier.navigationBarsPadding().padding(16.dp)) {
                 GlassMoreButton(
@@ -309,12 +368,18 @@ private fun GlassCircleButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction, 0.86f)
     Box(
         modifier = modifier
             .size(52.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .glass(backdrop, look)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick
@@ -490,29 +555,39 @@ private fun GlassBottomBar(
     val hasPage = url.isNotBlank() && url != "about:blank"
     val canBack = tab?.canGoBack == true
 
+    val pillInteraction = remember { MutableInteractionSource() }
+    val pillScale = pressScale(pillInteraction, 0.96f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (!isSearching) {
-            GlassCircleButton(
-                backdrop = backdrop,
-                look = look,
-                enabled = canBack,
-                onClick = { viewModel.goBack() },
-                modifier = Modifier.testTag("toolbar_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = if (canBack) IosBlue else textSecondary.copy(alpha = 0.4f),
-                    modifier = Modifier.size(22.dp)
-                )
+        // Back button slides away while typing, so the pill smoothly grows
+        AnimatedVisibility(
+            visible = !isSearching,
+            enter = fadeIn(tween(220)) + expandHorizontally(),
+            exit = fadeOut(tween(140)) + shrinkHorizontally()
+        ) {
+            Row {
+                GlassCircleButton(
+                    backdrop = backdrop,
+                    look = look,
+                    enabled = canBack,
+                    onClick = { viewModel.goBack() },
+                    modifier = Modifier.testTag("toolbar_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (canBack) IosBlue else textSecondary.copy(alpha = 0.4f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
             }
         }
 
@@ -520,12 +595,17 @@ private fun GlassBottomBar(
         val pillBase = Modifier
             .weight(1f)
             .height(52.dp)
+            .graphicsLayer {
+                val s = if (isSearching) 1f else pillScale
+                scaleX = s
+                scaleY = s
+            }
             .glass(backdrop, look)
         val pillModifier = if (isSearching) {
             pillBase
         } else {
             pillBase.clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = pillInteraction,
                 indication = null
             ) {
                 viewModel.urlInput.value = if (hasPage) url else ""
@@ -619,32 +699,44 @@ private fun GlassBottomBar(
             }
         }
 
-        if (isSearching) {
-            Text(
-                text = "Cancel",
-                color = IosBlue,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        viewModel.isSearching.value = false
-                        viewModel.urlInput.value = url
-                        focusManager.clearFocus()
-                    }
-                    .testTag("search_cancel_button")
-            )
-        } else {
-            GlassMoreButton(
-                viewModel = viewModel,
-                backdrop = backdrop,
-                look = look,
-                tab = tab,
-                tabCount = tabCount,
-                isBookmarked = isBookmarked
-            )
+        Spacer(modifier = Modifier.width(10.dp))
+
+        // "..." and "Cancel" swap with a pop + fade
+        AnimatedContent(
+            targetState = isSearching,
+            transitionSpec = {
+                (fadeIn(tween(220)) + scaleIn(initialScale = 0.8f)) togetherWith
+                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.8f))
+            },
+            label = "trailingControl"
+        ) { searching ->
+            if (searching) {
+                Text(
+                    text = "Cancel",
+                    color = IosBlue,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            viewModel.isSearching.value = false
+                            viewModel.urlInput.value = url
+                            focusManager.clearFocus()
+                        }
+                        .testTag("search_cancel_button")
+                )
+            } else {
+                GlassMoreButton(
+                    viewModel = viewModel,
+                    backdrop = backdrop,
+                    look = look,
+                    tab = tab,
+                    tabCount = tabCount,
+                    isBookmarked = isBookmarked
+                )
+            }
         }
     }
 }
@@ -673,22 +765,26 @@ private fun GlassStartPage(
             .padding(horizontal = 24.dp)
             .padding(top = 56.dp, bottom = 140.dp)
     ) {
-        Text(
-            text = "Surfora",
-            fontSize = 38.sp,
-            fontWeight = FontWeight.Bold,
-            color = textPrimary
-        )
+        Reveal(index = 0) {
+            Text(
+                text = "Surfora",
+                fontSize = 38.sp,
+                fontWeight = FontWeight.Bold,
+                color = textPrimary
+            )
+        }
 
         Spacer(modifier = Modifier.height(36.dp))
 
-        Text(
-            text = "Favorites",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = textPrimary,
-            modifier = Modifier.padding(vertical = 8.dp)
-        )
+        Reveal(index = 1) {
+            Text(
+                text = "Favorites",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = textPrimary,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
 
         val favorites = listOf(
             Triple("Google", "https://www.google.com", "G"),
@@ -702,101 +798,116 @@ private fun GlassStartPage(
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            favorites.forEach { fav ->
+            favorites.forEachIndexed { i, fav ->
                 var loaded by remember { mutableStateOf(false) }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable {
-                            viewModel.urlInput.value = fav.second
-                            viewModel.handleUrlSubmit(fav.second)
-                        }
-                ) {
-                    Box(
+                val tileInteraction = remember { MutableInteractionSource() }
+                val tileScale = pressScale(tileInteraction, 0.88f)
+                Reveal(index = 2 + i, modifier = Modifier.weight(1f)) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = tileScale
+                                scaleY = tileScale
+                            }
+                            .clickable(
+                                interactionSource = tileInteraction,
+                                indication = null
+                            ) {
+                                viewModel.urlInput.value = fav.second
+                                viewModel.handleUrlSubmit(fav.second)
+                            }
                     ) {
-                        if (!loaded) {
-                            Text(
-                                text = fav.third,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDark) Color.White else Color(0xFF037EEB)
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!loaded) {
+                                Text(
+                                    text = fav.third,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) Color.White else Color(0xFF037EEB)
+                                )
+                            }
+                            AsyncImage(
+                                model = "https://www.google.com/s2/favicons?sz=128&domain=${glassDomain(fav.second)}",
+                                contentDescription = fav.first,
+                                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(6.dp)),
+                                onState = { state -> loaded = state is AsyncImagePainter.State.Success }
                             )
                         }
-                        AsyncImage(
-                            model = "https://www.google.com/s2/favicons?sz=128&domain=${glassDomain(fav.second)}",
-                            contentDescription = fav.first,
-                            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(6.dp)),
-                            onState = { state -> loaded = state is AsyncImagePainter.State.Success }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = fav.first,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = textPrimary.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = fav.first,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = textPrimary.copy(alpha = 0.8f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        Text(
-            text = "Privacy Report",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = textPrimary,
-            modifier = Modifier.padding(vertical = 8.dp)
-        )
+        Reveal(index = 7) {
+            Text(
+                text = "Privacy Report",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = textPrimary,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(cardBg)
-                .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
+        Reveal(index = 8) {
+            Row(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF1C1C1E) else Color(0xFFE5E5EA)),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Shield,
-                    contentDescription = "Shield",
-                    tint = Color(0xFF34C759),
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column {
-                Text(
-                    text = "Safe Browsing on",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Surfora warns you about unsecured and known malicious sites.",
-                    fontSize = 13.sp,
-                    color = textSecondary,
-                    lineHeight = 18.sp
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color(0xFF1C1C1E) else Color(0xFFE5E5EA)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = "Shield",
+                        tint = Color(0xFF34C759),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column {
+                    Text(
+                        text = "Safe Browsing on",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Surfora warns you about unsecured and known malicious sites.",
+                        fontSize = 13.sp,
+                        color = textSecondary,
+                        lineHeight = 18.sp
+                    )
+                }
             }
         }
     }
