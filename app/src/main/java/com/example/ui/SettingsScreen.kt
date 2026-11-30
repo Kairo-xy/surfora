@@ -189,6 +189,14 @@ fun SettingsScreen(
                 }
             }
 
+            // Section 1.2: General (user agent, restore tabs, save history)
+            GeneralSettingsSection(
+                viewModel = viewModel,
+                cardBg = cardBg,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary
+            )
+
             // Section 1.5: Appearance Group
             Text(
                 "APPEARANCE",
