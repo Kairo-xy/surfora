@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Activity
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,24 +40,29 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +73,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -100,9 +108,23 @@ private fun glassDomain(url: String): String {
         .substringBefore("/").substringBefore("?")
 }
 
-/** Liquid glass surface: blur + refraction of whatever is behind it (see layerBackdrop). */
-private fun Modifier.glass(backdrop: Backdrop, surface: Color): Modifier =
-    drawBackdrop(
+/** Colours + style for every floating control (picked in Settings > Surface style). */
+private class GlassLook(val style: String, val surface: Color, val solid: Color)
+
+private fun Modifier.glass(backdrop: Backdrop, look: GlassLook): Modifier = when (look.style) {
+    "solid" -> this
+        .shadow(6.dp, RoundedCornerShape(percent = 50))
+        .background(look.solid, RoundedCornerShape(percent = 50))
+    "frosted" -> this.drawBackdrop(
+        backdrop = backdrop,
+        shape = { RoundedCornerShape(percent = 50) },
+        effects = {
+            vibrancy()
+            blur(16f.dp.toPx())
+        },
+        onDrawSurface = { drawRect(look.surface.copy(alpha = 0.6f)) }
+    )
+    else -> this.drawBackdrop(
         backdrop = backdrop,
         shape = { RoundedCornerShape(percent = 50) },
         effects = {
@@ -110,14 +132,18 @@ private fun Modifier.glass(backdrop: Backdrop, surface: Color): Modifier =
             blur(6f.dp.toPx())
             lens(10f.dp.toPx(), 20f.dp.toPx())
         },
-        onDrawSurface = { drawRect(surface) }
+        onDrawSurface = { drawRect(look.surface) }
     )
+}
 
 @Composable
 fun GlassBrowserScreen(
     viewModel: BrowserViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    remember { GlassPrefs.load(context) }
+
     val activeTab by viewModel.activeTab.collectAsState()
     val isPrivate by viewModel.isPrivateMode.collectAsState()
     val tabsList by viewModel.tabs.collectAsState()
@@ -146,6 +172,12 @@ fun GlassBrowserScreen(
     val textPrimary = if (isDark) Color.White else Color.Black
     val textSecondary = if (isDark) Color(0xFF8E8E93) else Color(0xFF636366)
 
+    val look = GlassLook(
+        style = GlassPrefs.surfaceStyle,
+        surface = if (isDark) Color(0xFF1C1C1E).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.35f),
+        solid = if (isDark) Color(0xFF2C2C2E) else Color.White
+    )
+
     LaunchedEffect(isSearching) {
         if (isSearching) {
             runCatching { addressFocusRequester.requestFocus() }
@@ -154,31 +186,16 @@ fun GlassBrowserScreen(
 
     val currentTab = activeTab
     val isStartPage = currentTab?.url == "about:blank" || currentTab?.url?.isBlank() == true
+    val showFullBar = areBarsVisible || isSearching || isStartPage
 
     Box(modifier = modifier.fillMaxSize().background(bgPrimary)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visible = areBarsVisible,
-                enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut()
-            ) {
-                MinimalTopBar(
-                    activeTab = currentTab,
-                    isPrivate = isDark,
-                    textPrimary = textPrimary,
-                    textSecondary = textSecondary,
-                    onReload = { viewModel.reload() },
-                    onSettings = { viewModel.currentScreen.value = Screen.Settings }
-                )
-            }
-
-            // Everything inside this Box is what the glass bar "sees" through itself.
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .layerBackdrop(backdrop)
-            ) {
+        // Everything inside this Box is what the glass controls "see" through themselves.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop)
+        ) {
+            Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                 if (currentTab != null) {
                     if (isStartPage) {
                         GlassStartPage(
@@ -228,9 +245,9 @@ fun GlassBrowserScreen(
             }
         }
 
-        // Floating liquid glass bar (sibling of the backdrop layer, so it never captures itself)
+        // Full floating bar (sibling of the backdrop layer so it never captures itself)
         AnimatedVisibility(
-            visible = areBarsVisible || isSearching || isStartPage,
+            visible = showFullBar,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
@@ -238,7 +255,7 @@ fun GlassBrowserScreen(
             GlassBottomBar(
                 viewModel = viewModel,
                 backdrop = backdrop,
-                isDark = isDark,
+                look = look,
                 tab = currentTab,
                 tabCount = tabsList.size,
                 isSearching = isSearching,
@@ -248,6 +265,25 @@ fun GlassBrowserScreen(
                 textPrimary = textPrimary,
                 focusRequester = addressFocusRequester
             )
+        }
+
+        // Collapsed state while scrolling a page: just the "..." button
+        AnimatedVisibility(
+            visible = !showFullBar,
+            modifier = Modifier.align(Alignment.BottomEnd),
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(modifier = Modifier.navigationBarsPadding().padding(16.dp)) {
+                GlassMoreButton(
+                    viewModel = viewModel,
+                    backdrop = backdrop,
+                    look = look,
+                    tab = currentTab,
+                    tabCount = tabsList.size,
+                    isBookmarked = isBookmarked
+                )
+            }
         }
 
         if (warningInfo.type != WarningType.NONE) {
@@ -265,7 +301,7 @@ fun GlassBrowserScreen(
 @Composable
 private fun GlassCircleButton(
     backdrop: Backdrop,
-    surface: Color,
+    look: GlassLook,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -274,7 +310,7 @@ private fun GlassCircleButton(
     Box(
         modifier = modifier
             .size(52.dp)
-            .glass(backdrop, surface)
+            .glass(backdrop, look)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -288,10 +324,143 @@ private fun GlassCircleButton(
 }
 
 @Composable
+private fun MenuTile(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(label, fontSize = 11.sp)
+    }
+}
+
+/** The "..." button together with its popup menu (used in the full bar and the collapsed state). */
+@Composable
+private fun GlassMoreButton(
+    viewModel: BrowserViewModel,
+    backdrop: Backdrop,
+    look: GlassLook,
+    tab: BrowserTab?,
+    tabCount: Int,
+    isBookmarked: Boolean
+) {
+    val context = LocalContext.current
+    var showMenu by remember { mutableStateOf(false) }
+    val url = tab?.url ?: ""
+    val hasPage = url.isNotBlank() && url != "about:blank"
+    val canForward = tab?.canGoForward == true
+
+    Box {
+        GlassCircleButton(
+            backdrop = backdrop,
+            look = look,
+            onClick = { showMenu = true },
+            modifier = Modifier.testTag("toolbar_more_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.MoreHoriz,
+                contentDescription = "More",
+                tint = IosBlue,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+            shape = RoundedCornerShape(24.dp)
+        ) {
+            DropdownMenuItem(
+                text = { Text("New tab") },
+                onClick = {
+                    showMenu = false
+                    viewModel.addNewTab("about:blank")
+                },
+                leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text("History") },
+                onClick = {
+                    showMenu = false
+                    viewModel.currentScreen.value = Screen.BookmarksHistory
+                },
+                leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text("Forward") },
+                enabled = canForward,
+                onClick = {
+                    showMenu = false
+                    viewModel.goForward()
+                },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text("Share") },
+                enabled = hasPage,
+                onClick = {
+                    showMenu = false
+                    val send = Intent().apply {
+                        action = Intent.ACTION_SEND
+                        putExtra(Intent.EXTRA_TEXT, url)
+                        type = "text/plain"
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share URL"))
+                },
+                leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text(if (isBookmarked) "Remove bookmark" else "Add bookmark") },
+                enabled = hasPage,
+                onClick = {
+                    showMenu = false
+                    viewModel.toggleCurrentPageBookmark()
+                },
+                leadingIcon = {
+                    Icon(
+                        if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        contentDescription = null
+                    )
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Close browser") },
+                onClick = {
+                    showMenu = false
+                    (context as? Activity)?.finish()
+                },
+                leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null) }
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                MenuTile(Icons.Filled.Tab, "Tabs ($tabCount)") {
+                    showMenu = false
+                    viewModel.currentScreen.value = Screen.TabSwitcher
+                }
+                MenuTile(Icons.Outlined.Book, "Bookmarks") {
+                    showMenu = false
+                    viewModel.currentScreen.value = Screen.BookmarksHistory
+                }
+                MenuTile(Icons.Outlined.Settings, "Settings") {
+                    showMenu = false
+                    viewModel.currentScreen.value = Screen.Settings
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GlassBottomBar(
     viewModel: BrowserViewModel,
     backdrop: Backdrop,
-    isDark: Boolean,
+    look: GlassLook,
     tab: BrowserTab?,
     tabCount: Int,
     isSearching: Boolean,
@@ -301,14 +470,10 @@ private fun GlassBottomBar(
     textSecondary: Color,
     focusRequester: FocusRequester
 ) {
-    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val surface = if (isDark) Color(0xFF1C1C1E).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.35f)
     val url = tab?.url ?: ""
     val hasPage = url.isNotBlank() && url != "about:blank"
     val canBack = tab?.canGoBack == true
-    val canForward = tab?.canGoForward == true
-    var showMenu by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -322,7 +487,7 @@ private fun GlassBottomBar(
         if (!isSearching) {
             GlassCircleButton(
                 backdrop = backdrop,
-                surface = surface,
+                look = look,
                 enabled = canBack,
                 onClick = { viewModel.goBack() },
                 modifier = Modifier.testTag("toolbar_back_button")
@@ -331,7 +496,7 @@ private fun GlassBottomBar(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
                     tint = if (canBack) IosBlue else textSecondary.copy(alpha = 0.4f),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
@@ -340,7 +505,7 @@ private fun GlassBottomBar(
         val pillBase = Modifier
             .weight(1f)
             .height(52.dp)
-            .glass(backdrop, surface)
+            .glass(backdrop, look)
         val pillModifier = if (isSearching) {
             pillBase
         } else {
@@ -357,14 +522,13 @@ private fun GlassBottomBar(
             modifier = pillModifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val secure = !isSearching && url.startsWith("https://")
             Icon(
-                imageVector = if (secure) Icons.Filled.Lock else Icons.Filled.Search,
-                contentDescription = "Search status",
-                tint = if (secure) Color(0xFF34C759) else textSecondary,
-                modifier = Modifier.size(18.dp)
+                imageVector = if (hasPage || isSearching) Icons.Filled.Language else Icons.Filled.Explore,
+                contentDescription = "Site",
+                tint = textSecondary,
+                modifier = Modifier.size(20.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             if (isSearching) {
                 BasicTextField(
@@ -415,7 +579,7 @@ private fun GlassBottomBar(
                 }
             } else {
                 Text(
-                    text = if (hasPage) glassDomain(url) else "Search or enter website",
+                    text = if (hasPage) glassDomain(url) else "Search or enter...",
                     fontSize = 15.sp,
                     color = if (hasPage) textPrimary else textSecondary,
                     maxLines = 1,
@@ -423,6 +587,20 @@ private fun GlassBottomBar(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
+                if (hasPage) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Reload",
+                        tint = textSecondary,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { viewModel.reload() }
+                    )
+                }
             }
         }
 
@@ -444,108 +622,14 @@ private fun GlassBottomBar(
                     .testTag("search_cancel_button")
             )
         } else {
-            // Tabs
-            GlassCircleButton(
+            GlassMoreButton(
+                viewModel = viewModel,
                 backdrop = backdrop,
-                surface = surface,
-                onClick = { viewModel.currentScreen.value = Screen.TabSwitcher },
-                modifier = Modifier.testTag("toolbar_tabs_button")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .border(1.8.dp, IosBlue, RoundedCornerShape(4.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = tabCount.toString(),
-                        color = IosBlue,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            // More menu
-            Box {
-                GlassCircleButton(
-                    backdrop = backdrop,
-                    surface = surface,
-                    onClick = { showMenu = true },
-                    modifier = Modifier.testTag("toolbar_more_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreHoriz,
-                        contentDescription = "More",
-                        tint = IosBlue,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("New Tab") },
-                        onClick = {
-                            showMenu = false
-                            viewModel.addNewTab("about:blank")
-                        },
-                        leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Forward") },
-                        enabled = canForward,
-                        onClick = {
-                            showMenu = false
-                            viewModel.goForward()
-                        },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Share") },
-                        enabled = hasPage,
-                        onClick = {
-                            showMenu = false
-                            val send = Intent().apply {
-                                action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_TEXT, url)
-                                type = "text/plain"
-                            }
-                            context.startActivity(Intent.createChooser(send, "Share URL"))
-                        },
-                        leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (isBookmarked) "Remove Bookmark" else "Add Bookmark") },
-                        enabled = hasPage,
-                        onClick = {
-                            showMenu = false
-                            viewModel.toggleCurrentPageBookmark()
-                        },
-                        leadingIcon = {
-                            Icon(
-                                if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = null
-                            )
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Bookmarks & History") },
-                        onClick = {
-                            showMenu = false
-                            viewModel.currentScreen.value = Screen.BookmarksHistory
-                        },
-                        leadingIcon = { Icon(Icons.Outlined.Book, contentDescription = null) }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Settings") },
-                        onClick = {
-                            showMenu = false
-                            viewModel.currentScreen.value = Screen.Settings
-                        },
-                        leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) }
-                    )
-                }
-            }
+                look = look,
+                tab = tab,
+                tabCount = tabCount,
+                isBookmarked = isBookmarked
+            )
         }
     }
 }
@@ -563,16 +647,26 @@ private fun GlassStartPage(
     } else {
         listOf(Color(0xFFFBE5E5), Color(0xFFFFF0E6), Color(0xFFEBE3F5), Color(0xFFE1F5FE))
     }
-    val cardBg = if (isDark) Color(0xFF2C2C2E).copy(alpha = 0.8f) else Color.White.copy(alpha = 0.7f)
-    val cardBorder = if (isDark) Color.White.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.6f)
+    // Opaque card colours (a translucent colour + shadow made an ugly inner box before)
+    val cardBg = if (isDark) Color(0xFF2C2C2E) else Color(0xFFFAF7F7)
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.1f) else Color(0xFFE6E0E0)
 
     Column(
         modifier = modifier
             .background(Brush.verticalGradient(gradient))
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp)
-            .padding(top = 24.dp, bottom = 120.dp)
+            .padding(top = 56.dp, bottom = 140.dp)
     ) {
+        Text(
+            text = "Surfora",
+            fontSize = 38.sp,
+            fontWeight = FontWeight.Bold,
+            color = textPrimary
+        )
+
+        Spacer(modifier = Modifier.height(36.dp))
+
         Text(
             text = "Favorites",
             fontSize = 22.sp,
@@ -607,8 +701,8 @@ private fun GlassStartPage(
                     Box(
                         modifier = Modifier
                             .size(54.dp)
-                            .shadow(2.dp, RoundedCornerShape(14.dp))
-                            .background(cardBg, RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(cardBg)
                             .border(1.dp, cardBorder, RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -653,9 +747,9 @@ private fun GlassStartPage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(4.dp, RoundedCornerShape(16.dp))
-                .background(cardBg, RoundedCornerShape(16.dp))
-                .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(cardBg)
+                .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

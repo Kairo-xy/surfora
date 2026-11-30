@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,10 @@ fun SettingsScreen(
     viewModel: BrowserViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    remember { GlassPrefs.load(context) }
+    val surfaceStyle = GlassPrefs.surfaceStyle
+
     val isPrivate = viewModel.isPrivateMode.collectAsState().value
     val searchEngine by viewModel.searchEngine.collectAsState()
     val safeBrowsingEnabled by viewModel.safeBrowsingEnabled.collectAsState()
@@ -62,7 +67,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Safari Settings",
+                    text = "Browser settings",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = textPrimary
@@ -86,6 +91,62 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            // Section 0: Surface style (liquid glass / frosted / solid)
+            Text(
+                "SURFACE STYLE",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textSecondary,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    listOf(
+                        Triple("glass", "Liquid glass", Icons.Outlined.WaterDrop),
+                        Triple("frosted", "Frosted", Icons.Outlined.Layers),
+                        Triple("solid", "Solid", Icons.Outlined.CheckBoxOutlineBlank)
+                    ).forEach { (key, label, icon) ->
+                        val selected = surfaceStyle == key
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { GlassPrefs.setStyle(context, key) }
+                                .padding(vertical = 10.dp)
+                                .testTag("surface_style_$key"),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = textPrimary,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = textPrimary
+                            )
+                            RadioButton(
+                                selected = selected,
+                                onClick = { GlassPrefs.setStyle(context, key) }
+                            )
+                        }
+                    }
+                }
+            }
+
             // Section 1: Search Engine Group
             Text(
                 "SEARCH ENGINE",
