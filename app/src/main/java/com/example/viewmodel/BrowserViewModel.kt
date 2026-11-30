@@ -64,23 +64,40 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val database = BrowserDatabase.getDatabase(application)
     private val repository = BrowserRepository(database.browserDao())
 
+    // Settings (using SharedPreferences). Declared first: tab restore below reads from it.
+    private val sharedPrefs = application.getSharedPreferences("surfora_settings", Context.MODE_PRIVATE)
+    val searchEngine = MutableStateFlow(sharedPrefs.getString("search_engine", "Google") ?: "Google")
+    val safeBrowsingEnabled = MutableStateFlow(sharedPrefs.getBoolean("safe_browsing", true))
+    val themeMode = MutableStateFlow(sharedPrefs.getString("theme_mode", "system") ?: "system")
+    val restoreTabs = MutableStateFlow(sharedPrefs.getBoolean("restore_tabs", true))
+    val saveHistory = MutableStateFlow(sharedPrefs.getBoolean("save_history", true))
+    val userAgentMode = MutableStateFlow(sharedPrefs.getString("user_agent", "Mobile") ?: "Mobile")
+
+    private fun loadSavedTabs(): List<BrowserTab> {
+        val fallback = listOf(BrowserTab(url = "about:blank"))
+        if (!sharedPrefs.getBoolean("restore_tabs", true)) return fallback
+        return try {
+            val arr = JSONArray(sharedPrefs.getString("saved_tabs", "[]") ?: "[]")
+            val list = (0 until arr.length()).map { BrowserTab(url = arr.getString(it)) }
+            if (list.isEmpty()) fallback else list
+        } catch (e: Exception) {
+            fallback
+        }
+    }
+
     // Tabs management
-    private val _normalTabs = MutableStateFlow<List<BrowserTab>>(listOf(BrowserTab(url = "about:blank")))
+    private val _normalTabs = MutableStateFlow(loadSavedTabs())
     private val _privateTabs = MutableStateFlow<List<BrowserTab>>(emptyList())
-    
-    private val _activeNormalTabIndex = MutableStateFlow(0)
+
+    private val _activeNormalTabIndex = MutableStateFlow(
+        sharedPrefs.getInt("saved_active", 0).coerceIn(0, _normalTabs.value.size - 1)
+    )
     private val _activePrivateTabIndex = MutableStateFlow(0)
 
     val isPrivateMode = MutableStateFlow(false)
 
     // Current navigation screen
     val currentScreen = MutableStateFlow(Screen.Browser)
-
-    // Settings (using SharedPreferences)
-    private val sharedPrefs = application.getSharedPreferences("surfora_settings", Context.MODE_PRIVATE)
-    val searchEngine = MutableStateFlow(sharedPrefs.getString("search_engine", "Google") ?: "Google")
-    val safeBrowsingEnabled = MutableStateFlow(sharedPrefs.getBoolean("safe_browsing", true))
-    val themeMode = MutableStateFlow(sharedPrefs.getString("theme_mode", "system") ?: "system")
 
     // UI Input state
     val urlInput = MutableStateFlow("")
@@ -121,9 +138,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val activeTab: StateFlow<BrowserTab?> = combine(tabs, activeTabIndex) { tabList, index ->
         if (tabList.isNotEmpty() && index in tabList.indices) tabList[index] else null
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _normalTabs.value.firstOrNull())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _normalTabs.value.getOrNull(_activeNormalTabIndex.value))
 
     init {
+        // Show the restored tab's address in the bar
+        _normalTabs.value.getOrNull(_activeNormalTabIndex.value)?.let { urlInput.value = it.url }
+
         // Observe url input changes to update suggestions with a simple debounce
         viewModelScope.launch {
             urlInput
@@ -137,6 +157,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
         }
+    }
+
+    // Remember normal tabs so they can be restored on next start
+    private fun persistTabs() {
+        val arr = JSONArray()
+        _normalTabs.value.forEach { arr.put(it.url) }
+        sharedPrefs.edit()
+            .putString("saved_tabs", arr.toString())
+            .putInt("saved_active", _activeNormalTabIndex.value)
+            .apply()
     }
 
     // Toggle private/incognito mode
@@ -170,6 +200,33 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         sharedPrefs.edit().putString("theme_mode", mode).apply()
     }
 
+    fun setRestoreTabs(enabled: Boolean) {
+        restoreTabs.value = enabled
+        sharedPrefs.edit().putBoolean("restore_tabs", enabled).apply()
+    }
+
+    fun setSaveHistory(enabled: Boolean) {
+        saveHistory.value = enabled
+        sharedPrefs.edit().putBoolean("save_history", enabled).apply()
+    }
+
+    private fun userAgentFor(mode: String): String =
+        if (mode == "Desktop") {
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+        } else {
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+        }
+
+    fun setUserAgentMode(mode: String) {
+        userAgentMode.value = mode
+        sharedPrefs.edit().putString("user_agent", mode).apply()
+        val ua = userAgentFor(mode)
+        (_normalTabs.value + _privateTabs.value).forEach { tab ->
+            tab.webView?.settings?.userAgentString = ua
+        }
+        activeTab.value?.webView?.reload()
+    }
+
     // Tabs Actions
     fun addNewTab(initialUrl: String = "about:blank") {
         areBarsVisible.value = true
@@ -185,6 +242,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val updated = _normalTabs.value + newTab
             _normalTabs.value = updated
             _activeNormalTabIndex.value = updated.size - 1
+            persistTabs()
         }
         urlInput.value = initialUrl
         currentScreen.value = Screen.Browser
@@ -225,6 +283,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 urlInput.value = updatedList[newIndex].url
             }
+            persistTabs()
         }
     }
 
@@ -239,6 +298,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             if (index in _normalTabs.value.indices) {
                 _activeNormalTabIndex.value = index
                 urlInput.value = _normalTabs.value[index].url
+                persistTabs()
             }
         }
         currentScreen.value = Screen.Browser
@@ -283,8 +343,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                // Set a modern Safari/iOS user agent
-                userAgentString = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+                // Mobile = modern Safari/iOS user agent, Desktop = desktop Chrome user agent
+                userAgentString = userAgentFor(userAgentMode.value)
             }
 
             // Set background color based on theme
@@ -384,6 +444,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _privateTabs.value = updated
         } else {
             _normalTabs.value = updated
+            persistTabs()
         }
         urlInput.value = url
         isSearching.value = false
@@ -461,8 +522,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _privateTabs.value = updated
         } else {
             _normalTabs.value = updated
-            // Add to history only if not private
-            if (url.isNotBlank() && url != "about:blank") {
+            persistTabs()
+            // Add to history only if not private and history saving is on
+            if (saveHistory.value && url.isNotBlank() && url != "about:blank") {
                 viewModelScope.launch {
                     repository.addHistory(if (title.isNotBlank()) title else url, url)
                 }
